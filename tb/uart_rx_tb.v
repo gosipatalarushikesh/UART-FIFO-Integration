@@ -1,240 +1,210 @@
-//==================================================================
-// tb_uart_rx.v
-// Simple UART Receiver Testbench
-// -----------------------------------------------------------------
-// Description:
-//   This testbench verifies functionality of the UART receiver
-//   module by transmitting multiple UART frames serially and
-//   checking whether the received parallel data matches the
-//   transmitted data.
-//
-// Features Tested:
-//   - UART start bit detection
-//   - 8-bit serial data reception
-//   - Stop bit handling
-//   - Multiple data patterns
-//   - Receiver ready signal operation
-//
-// UART Configuration:
-//   - 8 Data Bits
-//   - No Parity
-//   - 1 Stop Bit
-//   - 16x Oversampling
-//
-// Test Data:
-//   - 0xA5 : Alternating pattern
-//   - 0xFF : All HIGHs
-//   - 0x00 : All LOWs
-//   - 0x55 : 01010101 pattern
-//   - 0xAA : 10101010 pattern
-//
-//==================================================================
-
-`timescale 1ns / 1ps
+`timescale 1ns/1ps
 
 module tb_uart_rx;
 
-    //==============================================================
-    // Testbench Signals
-    //==============================================================
+reg clk;
+    reg rst_n;
+    reg rx;
 
-    reg        clk;          // System clock
-    reg        rst_n;        // Active-low reset
-    reg        rx_enb;       // 16x baud enable pulse
-    reg        rx;           // Serial RX stimulus
+wire rx_enb;
+    wire tx_enb;
 
-    wire [7:0] data_out;     // Received parallel data
-    wire       ready;        // Receiver ready indication
+wire [7:0] data_out;
+    wire data_valid;
+    wire ready;
+    wire frame_error;
 
-    //==============================================================
-    // Clock Parameters
-    //==============================================================
+integer pass_count;
+    integer error_count;
 
-    parameter CLK_PERIOD = 20;
+// Baud rate generator
+    baud_rate_generator baud_gen (
+        .clk    (clk),
+        .rst_n  (rst_n),
+        .rx_enb (rx_enb),
+        .tx_enb (tx_enb)
+    );
 
-    //==============================================================
-    // DUT Instantiation
-    //==============================================================
-    // Device Under Test (DUT)
-    //==============================================================
+// UART receiver
+    uart_rx dut (
+        .clk         (clk),
+        .rst_n       (rst_n),
+        .rx_enb      (rx_enb),
+        .rx          (rx),
+        .data_out    (data_out),
+        .data_valid  (data_valid),
+        .ready       (ready),
+        .frame_error (frame_error)
+    );
 
-    uart_rx dut (.*);
-
-    //==============================================================
-    // Clock Generation
-    //==============================================================
-    // Generates 50 MHz system clock
-    // Clock period = 20 ns
-    //==============================================================
-
+// 50 MHz clock
     always #10 clk = ~clk;
 
-    //==============================================================
-    // Baud Enable Generator
-    //==============================================================
-    // Generates rx_enb pulse once every 16 clock cycles.
-    // This simulates 16x UART oversampling clock enable.
-    //==============================================================
-
-    reg [4:0] count;
-
-    always @(posedge clk or negedge rst_n) begin
-
-        if (!rst_n) begin
-
-            count  <= 0;
-            rx_enb <= 0;
-
-        end 
-        else begin
-
-            count  <= count + 1;
-            rx_enb <= (count == 15);
-
-        end
-    end
-
-    //==============================================================
-    // UART Byte Transmission Task
-    //==============================================================
-    // Task:
-    //   Serially transmits one UART frame to DUT.
-    //
-    // UART Frame Format:
-    //   1 Start Bit  -> Logic 0
-    //   8 Data Bits  -> LSB First
-    //   1 Stop Bit   -> Logic 1
-    //
-    // Timing:
-    //   Each UART bit lasts for 16 rx_enb pulses
-    //==============================================================
-
-    task send_byte(input [7:0] data);
-
+// Send one UART bit for 16 oversampling intervals
+    task send_bit;
+        input bit_value;
         integer i;
-
         begin
-
-            //------------------------------------------------------
-            // START BIT
-            //------------------------------------------------------
-            @(posedge rx_enb);
-            rx = 0;
-
-            // Hold start bit for one full UART bit duration
-            repeat(16) @(posedge rx_enb);
-
-            //------------------------------------------------------
-            // DATA BITS (LSB FIRST)
-            //------------------------------------------------------
-            for (i = 0; i < 8; i = i + 1) begin
-
-                rx = data[i];
-
-                // Hold each bit for one UART bit duration
-                repeat(16) @(posedge rx_enb);
-
-            end
-
-            //------------------------------------------------------
-            // STOP BIT
-            //------------------------------------------------------
-            rx = 1;
-
-            // Hold stop bit for one UART bit duration
-            repeat(16) @(posedge rx_enb);
-
+            rx = bit_value;
+            for (i = 0; i<16; i = i + 1)
+                @(posedge rx_enb);
         end
-
     endtask
 
-    //==============================================================
-    // Main Test Sequence
-    //==============================================================
+// Send UART frame: start + 8 data + stop
+    task send_byte;
+        input [7:0] data;
+        integer i;
+        begin
+            send_bit(1'b0);
 
+            for (i = 0; i <8; i = i + 1)
+                send_bit(data[i]);
+
+send_bit(1'b1);
+        end
+    endtask
+
+// Check received byte
+    task check_byte;
+        input [7:0] expected;
+        begin
+            @(posedge data_valid);
+            #1;
+
+if (data_out !== expected) begin
+                $display("FAIL: Expected %h, Received %h",
+                         expected, data_out);
+                error_count = error_count + 1;
+                $fatal(1, "UART RX data verification failed");
+            end
+            else begin
+                $display("PASS: Received 0x%h", data_out);
+                pass_count = pass_count + 1;
+            end
+        end
+    endtask
+
+// Main test sequence
     initial begin
+        clk         = 0;
+        rst_n       = 0;
+        rx          = 1;
+        pass_count  = 0;
+        error_count = 0;
 
-        $display("================================================");
-        $display("              UART RX TEST START                ");
-        $display("================================================");
+$display("==============================================");
+        $display("         UART RX VERIFICATION START           ");
+        $display("==============================================");
 
-        //----------------------------------------------------------
-        // Initial Conditions
-        //----------------------------------------------------------
-        clk   = 0;
-        rst_n = 0;
-        rx    = 1;   // UART idle line is HIGH
-
-        //----------------------------------------------------------
-        // Apply Reset
-        //----------------------------------------------------------
-        #100;
+// Reset
+        #200;
         rst_n = 1;
 
-        //----------------------------------------------------------
-        // Test Case 1 : 0xA5
-        //----------------------------------------------------------
-        send_byte(8'hA5);
+        repeat (10) @(posedge clk);
 
-        wait(ready);
+if (!ready)
+            $fatal(1, "FAIL: Receiver not ready after reset");
 
-        $display("Sent: 0xA5 | Received: 0x%02h | %s",
-                 data_out,
-                 (data_out == 8'hA5) ? "PASS" : "FAIL");
+        $display("PASS: Reset operation");
 
-        //----------------------------------------------------------
-        // Test Case 2 : 0xFF
-        //----------------------------------------------------------
-        send_byte(8'hFF);
+// Normal reception tests
+        fork
+            begin
+                send_byte(8'hA5);
+            end
+            begin
+                check_byte(8'hA5);
+            end
+        join
 
-        wait(ready);
+fork
+            begin
+                send_byte(8'hFF);
+            end
+            begin
+                check_byte(8'hFF);
+            end
+        join
 
-        $display("Sent: 0xFF | Received: 0x%02h | %s",
-                 data_out,
-                 (data_out == 8'hFF) ? "PASS" : "FAIL");
+fork
+            begin
+                send_byte(8'h00);
+            end
+            begin
+                check_byte(8'h00);
+            end
+        join
 
-        //----------------------------------------------------------
-        // Test Case 3 : 0x00
-        //----------------------------------------------------------
-        send_byte(8'h00);
+fork
+            begin
+                send_byte(8'h55);
+            end
+            begin
+                check_byte(8'h55);
+            end
+        join
 
-        wait(ready);
+fork
+            begin
+                send_byte(8'hAA);
+            end
+            begin
+                check_byte(8'hAA);
+            end
+        join
 
-        $display("Sent: 0x00 | Received: 0x%02h | %s",
-                 data_out,
-                 (data_out == 8'h00) ? "PASS" : "FAIL");
+// Invalid stop-bit test
+        $display("TEST: Invalid stop bit");
 
-        //----------------------------------------------------------
-        // Test Case 4 : 0x55
-        //----------------------------------------------------------
-        send_byte(8'h55);
+        send_bit(1'b0);
 
-        wait(ready);
+send_bit(1'b1);
+        send_bit(1'b0);
+        send_bit(1'b1);
+        send_bit(1'b0);
+        send_bit(1'b1);
+        send_bit(1'b0);
+        send_bit(1'b1);
+        send_bit(1'b0);
 
-        $display("Sent: 0x55 | Received: 0x%02h | %s",
-                 data_out,
-                 (data_out == 8'h55) ? "PASS" : "FAIL");
+        send_bit(1'b0);
 
-        //----------------------------------------------------------
-        // Test Case 5 : 0xAA
-        //----------------------------------------------------------
-        send_byte(8'hAA);
+wait(frame_error);
+        #1;
 
-        wait(ready);
+if (data_valid)
+            $fatal(1, "FAIL: Invalid frame accepted");
 
-        $display("Sent: 0xAA | Received: 0x%02h | %s",
-                 data_out,
-                 (data_out == 8'hAA) ? "PASS" : "FAIL");
+        $display("PASS: Invalid stop bit detected");
 
-        //----------------------------------------------------------
-        // End Simulation
-        //----------------------------------------------------------
-        $display("================================================");
-        $display("           UART RX TEST COMPLETE                ");
-        $display("================================================");
+// False start test
+        $display("TEST: False start bit");
 
-        $finish;
+send_bit(1'b0);
+        send_bit(1'b1);
 
+        repeat (20) @(posedge rx_enb);
+
+if (data_valid)
+            $fatal(1, "FAIL: False start accepted");
+
+        $display("PASS: False start rejected");
+
+// Final report
+        $display("==============================================");
+        $display("PASS COUNT = %0d", pass_count);
+        $display("ERROR COUNT = %0d", error_count);
+        $display("ALL UART RX TESTS PASSED");
+        $display("==============================================");
+
+$finish;
+    end
+
+// Timeout protection
+    initial begin
+        #200000000;
+        $fatal(1, "FAIL: Simulation timeout");
     end
 
 endmodule
