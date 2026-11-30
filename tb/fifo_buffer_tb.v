@@ -340,6 +340,62 @@ module fifo_buffer_tb;
 
         $display("PASS: Pointer wrap-around verified");
 
+
+        //==========================================================
+        // TEST 9: SIMULTANEOUS READ AND WRITE
+        //==========================================================
+
+        $display("\nTEST 9: Simultaneous Read and Write");
+
+        // First, insert three bytes into the FIFO.
+
+        fifo_write(8'hA1);
+        fifo_write(8'hB2);
+        fifo_write(8'hC3);
+
+        // Perform read and write during the same clock cycle.
+        // A1 should be read while D4 is written.
+
+        @(negedge clk);
+
+        wr_data = 8'hD4;
+        wr_en   = 1'b1;
+        rd_en   = 1'b1;
+
+        @(posedge clk);
+
+        #1;
+
+        // Disable both operations.
+
+        wr_en = 1'b0;
+        rd_en = 1'b0;
+
+        // Verify the data read.
+
+        if (rd_data !== 8'hA1) begin
+
+            $fatal(1, "FAIL: Simultaneous read returned incorrect data");
+
+        end
+
+        $display("PASS: Simultaneous read returned A1");
+
+        // Verify remaining FIFO data in correct order.
+
+        fifo_read(8'hB2);
+        fifo_read(8'hC3);
+        fifo_read(8'hD4);
+
+        if (empty !== 1'b1) begin
+
+            $fatal(1, "FAIL: FIFO should be empty after final read");
+
+        end
+
+        $display("PASS: Simultaneous read/write verified");
+
+
         //==========================================================
         // TEST COMPLETION
         //==========================================================
@@ -351,6 +407,7 @@ module fifo_buffer_tb;
         $finish;
 
     end
+
 
 endmodule
 
