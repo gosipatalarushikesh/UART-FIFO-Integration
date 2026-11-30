@@ -1,91 +1,150 @@
-//==================================================================
-// tb_fifo.v
-// Testbench for Synchronous FIFO Buffer
-// -----------------------------------------------------------------
-// Description:
-//   This testbench verifies the functionality of the synchronous
-//   FIFO module through multiple directed test cases.
-//
-// Features Verified:
-//   - Reset behavior
-//   - Empty and full flag operation
-//   - Single-byte write/read functionality
-//   - FIFO full condition
-//   - FIFO empty condition
-//   - Sequential data integrity
-//   - Circular buffer wrap-around behavior
-//
-// FIFO Configuration:
-// -----------------------------------------------------------------
-//   Data Width : 8 bits
-//   FIFO Depth : 16 entries
-//   Clock       : 100 MHz
-//
-// Test Cases:
-// -----------------------------------------------------------------
-//   1. Reset and Empty Flag Verification
-//   2. Single Write and Read
-//   3. FIFO Full Condition
-//   4. Sequential Readback Verification
-//   5. Circular Buffer Wrap-around Test
-//
-//==================================================================
 
 `timescale 1ns / 1ps
 
-module tb_fifo();
+//==================================================================
+// fifo_buffer_tb.v
+// Testbench for 16-entry Synchronous FIFO
+// -----------------------------------------------------------------
+// Description:
+//   This testbench verifies the functionality of the FIFO buffer.
+//
+// Test Cases:
+//   1. Reset operation
+//   2. Write all 16 FIFO entries
+//   3. Full flag verification
+//   4. Overflow protection
+//   5. Read all 16 entries
+//   6. Empty flag verification
+//   7. Underflow protection
+//   8. Pointer wrap-around verification
+//
+//==================================================================
+
+module fifo_buffer_tb;
 
     //==============================================================
     // Testbench Signals
     //==============================================================
 
-    reg             clk;        // System clock
-    reg             rst_n;      // Active-low reset
+    reg clk;
+    reg rst_n;
 
-    // Write Interface Signals
-    reg  [7:0]      wr_data;    // Data input to FIFO
-    reg             wr_en;      // Write enable
-    wire            full;       // FIFO full flag
+    reg [7:0] wr_data;
+    reg wr_en;
 
-    // Read Interface Signals
-    reg             rd_en;      // Read enable
-    wire [7:0]      rd_data;    // Data output from FIFO
-    wire            empty;      // FIFO empty flag
+    reg rd_en;
+
+    wire [7:0] rd_data;
+    wire full;
+    wire empty;
+
+    integer i;
 
     //==============================================================
-    // DUT Instantiation
-    //==============================================================
-    // Device Under Test (FIFO)
+    // DUT (Device Under Test) Instantiation
     //==============================================================
 
     fifo dut (
 
-        .clk      (clk),
-        .rst_n    (rst_n),
+        .clk     (clk),
+        .rst_n   (rst_n),
 
-        .wr_data  (wr_data),
-        .wr_en    (wr_en),
-        .full     (full),
+        .wr_data (wr_data),
+        .wr_en   (wr_en),
+        .full    (full),
 
-        .rd_en    (rd_en),
-        .rd_data  (rd_data),
-        .empty    (empty)
+        .rd_en   (rd_en),
+        .rd_data (rd_data),
+        .empty   (empty)
 
     );
 
     //==============================================================
     // Clock Generation
     //==============================================================
-    // Generates 100 MHz clock.
-    //
-    // Clock Period:
-    //   10 ns
-    //
-    // Clock Frequency:
-    //   1 / 10ns = 100 MHz
+
+    // Clock period = 10 ns
+    // Frequency = 100 MHz
+
+    initial begin
+
+        clk = 0;
+
+        forever #5 clk = ~clk;
+
+    end
+
+    //==============================================================
+    // FIFO WRITE TASK
     //==============================================================
 
-    always #5 clk = ~clk;
+    // Writes one byte into the FIFO.
+    // Inputs are driven on the falling clock edge to avoid
+    // racing the DUT's rising-edge logic.
+
+    task fifo_write;
+
+        input [7:0] data;
+
+        begin
+
+            @(negedge clk);
+
+            wr_data = data;
+            wr_en   = 1'b1;
+
+            @(posedge clk);
+
+            #1;
+
+            wr_en = 1'b0;
+
+        end
+
+    endtask
+
+    //==============================================================
+    // FIFO READ TASK
+    //==============================================================
+
+    // Reads one byte from the FIFO and compares it with
+    // the expected data value.
+
+    task fifo_read;
+
+        input [7:0] expected_data;
+
+        begin
+
+            @(negedge clk);
+
+            rd_en = 1'b1;
+
+            @(posedge clk);
+
+            #1;
+
+            if (rd_data !== expected_data) begin
+
+                $display("ERROR: Read data mismatch!");
+                $display("Expected = %h, Actual = %h",
+                         expected_data, rd_data);
+
+                $fatal(1, "FIFO READ TEST FAILED");
+
+            end
+
+            else begin
+
+                $display("PASS: Read data = %h", rd_data);
+
+            end
+
+            rd_en = 1'b0;
+
+        end
+
+    endtask
 
     //==============================================================
     // Main Test Sequence
@@ -93,279 +152,208 @@ module tb_fifo();
 
     initial begin
 
-        //----------------------------------------------------------
-        // Initialize Signals
-        //----------------------------------------------------------
-        clk     = 0;
-        rst_n   = 0;
+        // Initialize signals
 
-        wr_en   = 0;
-        rd_en   = 0;
+        rst_n   = 1'b0;
+        wr_data = 8'b0;
+        wr_en   = 1'b0;
+        rd_en   = 1'b0;
 
-        wr_data = 0;
-
-        //----------------------------------------------------------
-        // Apply Reset
-        //----------------------------------------------------------
-        #15 rst_n = 1;
-
-        $display("\n==================================================");
-        $display("              FIFO TESTBENCH START                ");
-        $display("==================================================\n");
+        $display("---------------------------------------");
+        $display("       FIFO VERIFICATION STARTED       ");
+        $display("---------------------------------------");
 
         //==========================================================
-        // TEST 1 : Reset and Empty Flag Verification
+        // TEST 1: RESET OPERATION
         //==========================================================
 
-        $display("Test 1 : Check FIFO Empty Status After Reset");
+        $display("\nTEST 1: Reset Operation");
 
-        #10;
+        repeat (2) @(posedge clk);
 
-        if (empty && !full)
+        #1;
 
-            $display("PASS : FIFO is empty after reset\n");
+        if (empty !== 1'b1) begin
 
-        else
-
-            $display("FAIL : FIFO status flags incorrect\n");
-
-        //==========================================================
-        // TEST 2 : Single Write and Read
-        //==========================================================
-
-        $display("Test 2 : Single Write and Read Operation");
-
-        //----------------------------------------------------------
-        // Write 0xA5 into FIFO
-        //----------------------------------------------------------
-        @(posedge clk);
-
-        wr_data = 8'hA5;
-        wr_en   = 1;
-
-        @(posedge clk);
-
-        wr_en = 0;
-
-        //----------------------------------------------------------
-        // Display FIFO status
-        //----------------------------------------------------------
-        $display("  After Write : full=%b, empty=%b",
-
-                 full,
-                 empty);
-
-        //----------------------------------------------------------
-        // Read data back from FIFO
-        //----------------------------------------------------------
-        @(posedge clk);
-
-        rd_en = 1;
-
-        @(posedge clk);
-
-        rd_en = 0;
-
-        //----------------------------------------------------------
-        // Verify received data
-        //----------------------------------------------------------
-        $display("  Read Data : 0x%02h", rd_data);
-
-        if (rd_data == 8'hA5)
-
-            $display("PASS\n");
-
-        else
-
-            $display("FAIL\n");
-
-        //==========================================================
-        // TEST 3 : FIFO Full Condition
-        //==========================================================
-        // FIFO uses one slot internally to distinguish full/empty,
-        // therefore maximum usable entries = 15.
-        //==========================================================
-
-        $display("Test 3 : Fill FIFO to Full Condition");
-
-        //----------------------------------------------------------
-        // Perform 15 writes
-        //----------------------------------------------------------
-        for (integer i = 0; i < 15; i = i + 1) begin
-
-            @(posedge clk);
-
-            wr_data = i;
-            wr_en   = 1;
+            $fatal(1, "FAIL: FIFO should be empty after reset");
 
         end
 
-        @(posedge clk);
+        if (full !== 1'b0) begin
 
-        wr_en = 0;
-
-        //----------------------------------------------------------
-        // Verify FULL flag
-        //----------------------------------------------------------
-        $display("  full = %b (expected 1)", full);
-
-        if (full)
-
-            $display("PASS : FIFO reached FULL state\n");
-
-        else
-
-            $display("FAIL : FIFO should be FULL\n");
-
-        //==========================================================
-        // TEST 4 : Sequential Readback Verification
-        //==========================================================
-
-        $display("Test 4 : Read All FIFO Entries");
-
-        //----------------------------------------------------------
-        // Read all 15 entries
-        //----------------------------------------------------------
-        for (integer i = 0; i < 15; i = i + 1) begin
-
-            @(posedge clk);
-
-            rd_en = 1;
-
-            //------------------------------------------------------
-            // Sample data before next active edge
-            //------------------------------------------------------
-            @(negedge clk);
-
-            $display("  Data[%0d] = 0x%02h (expected 0x%02h)",
-
-                     i,
-                     rd_data,
-                     i);
-
-            //------------------------------------------------------
-            // Data verification
-            //------------------------------------------------------
-            if (rd_data != i)
-
-                $display("    ERROR : Data mismatch detected!");
+            $fatal(1, "FAIL: FIFO should not be full after reset");
 
         end
 
-        @(posedge clk);
+        $display("PASS: FIFO reset successful");
 
-        rd_en = 0;
+        @(negedge clk);
 
-        //----------------------------------------------------------
-        // Verify EMPTY flag
-        //----------------------------------------------------------
-        $display("  empty = %b (expected 1)", empty);
-
-        if (empty)
-
-            $display("PASS : FIFO returned to EMPTY state\n");
-
-        else
-
-            $display("FAIL : FIFO should be EMPTY\n");
+        rst_n = 1'b1;
 
         //==========================================================
-        // TEST 5 : Circular Buffer Wrap-around
-        //==========================================================
-        // Verifies pointer wrap-around functionality.
+        // TEST 2: WRITE ALL 16 ENTRIES
         //==========================================================
 
-        $display("Test 5 : Circular Buffer Wrap-around");
+        $display("\nTEST 2: Writing 16 Entries");
 
-        //----------------------------------------------------------
-        // Step 1 : Write 10 entries
-        //----------------------------------------------------------
-        for (integer i = 0; i < 10; i = i + 1) begin
+        for (i = 0; i < 16; i = i + 1) begin
 
-            @(posedge clk);
+            fifo_write(i);
 
-            wr_data = i + 100;
-            wr_en   = 1;
+            $display("Written Data = %h", i);
 
         end
 
-        @(posedge clk);
-
-        wr_en = 0;
-
-        //----------------------------------------------------------
-        // Step 2 : Read 8 entries
-        //----------------------------------------------------------
-        for (integer i = 0; i < 8; i = i + 1) begin
-
-            @(posedge clk);
-
-            rd_en = 1;
-
-        end
-
-        @(posedge clk);
-
-        rd_en = 0;
-
-        //----------------------------------------------------------
-        // Step 3 : Write 8 additional entries
-        // Pointer should wrap around internally
-        //----------------------------------------------------------
-        for (integer i = 0; i < 8; i = i + 1) begin
-
-            @(posedge clk);
-
-            wr_data = i + 200;
-            wr_en   = 1;
-
-        end
-
-        @(posedge clk);
-
-        wr_en = 0;
-
-        //----------------------------------------------------------
-        // Step 4 : Read remaining entries
-        //----------------------------------------------------------
-        $display("  Reading Data After Wrap-around:");
-
-        for (integer i = 0; i < 10; i = i + 1) begin
-
-            @(posedge clk);
-
-            rd_en = 1;
-
-            @(negedge clk);
-
-            $display("    Data[%0d] = 0x%02h",
-
-                     i,
-                     rd_data);
-
-        end
-
-        @(posedge clk);
-
-        rd_en = 0;
-
-        //----------------------------------------------------------
-        // Wrap-around test completed
-        //----------------------------------------------------------
-        $display("PASS : Wrap-around test completed successfully\n");
-
         //==========================================================
-        // End of Simulation
+        // TEST 3: FULL FLAG VERIFICATION
         //==========================================================
 
-        $display("==================================================");
-        $display("              ALL TESTS COMPLETED                 ");
-        $display("==================================================\n");
+        $display("\nTEST 3: Full Flag Verification");
 
-        #50;
+        #1;
+
+        if (full !== 1'b1) begin
+
+            $fatal(1, "FAIL: FIFO should be FULL after 16 writes");
+
+        end
+
+        $display("PASS: FIFO FULL flag asserted");
+        $display("FIFO Capacity = 16 / 16");
+
+        //==========================================================
+        // TEST 4: OVERFLOW PROTECTION
+        //==========================================================
+
+        $display("\nTEST 4: Overflow Protection");
+
+        // Attempt to write one extra byte when FIFO is full.
+
+        @(negedge clk);
+
+        wr_data = 8'hFF;
+        wr_en   = 1'b1;
+
+        @(posedge clk);
+
+        #1;
+
+        wr_en = 1'b0;
+
+        if (full !== 1'b1) begin
+
+            $fatal(1, "FAIL: FIFO overflow protection failed");
+
+        end
+
+        $display("PASS: Extra write blocked when FIFO is full");
+
+        //==========================================================
+        // TEST 5: READ ALL 16 ENTRIES
+        //==========================================================
+
+        $display("\nTEST 5: Reading 16 Entries");
+
+        for (i = 0; i < 16; i = i + 1) begin
+
+            fifo_read(i);
+
+        end
+
+        //==========================================================
+        // TEST 6: EMPTY FLAG VERIFICATION
+        //==========================================================
+
+        $display("\nTEST 6: Empty Flag Verification");
+
+        #1;
+
+        if (empty !== 1'b1) begin
+
+            $fatal(1, "FAIL: FIFO should be EMPTY after 16 reads");
+
+        end
+
+        $display("PASS: FIFO EMPTY flag asserted");
+
+        //==========================================================
+        // TEST 7: UNDERFLOW PROTECTION
+        //==========================================================
+
+        $display("\nTEST 7: Underflow Protection");
+
+        // Attempt to read when FIFO is empty.
+
+        @(negedge clk);
+
+        rd_en = 1'b1;
+
+        @(posedge clk);
+
+        #1;
+
+        rd_en = 1'b0;
+
+        if (empty !== 1'b1) begin
+
+            $fatal(1, "FAIL: FIFO underflow protection failed");
+
+        end
+
+        $display("PASS: Read blocked when FIFO is empty");
+
+        //==========================================================
+        // TEST 8: POINTER WRAP-AROUND VERIFICATION
+        //==========================================================
+
+        $display("\nTEST 8: Pointer Wrap-Around");
+
+        // Write another 16 bytes.
+        // This makes the 5-bit pointers wrap from 31 to 0.
+
+        for (i = 0; i < 16; i = i + 1) begin
+
+            fifo_write(8'hA0 + i);
+
+        end
+
+        if (full !== 1'b1) begin
+
+            $fatal(1, "FAIL: Full flag failed after pointer wrap-around");
+
+        end
+
+        // Read the second set of 16 bytes.
+
+        for (i = 0; i < 16; i = i + 1) begin
+
+            fifo_read(8'hA0 + i);
+
+        end
+
+        if (empty !== 1'b1) begin
+
+            $fatal(1, "FAIL: Empty flag failed after pointer wrap-around");
+
+        end
+
+        $display("PASS: Pointer wrap-around verified");
+
+        //==========================================================
+        // TEST COMPLETION
+        //==========================================================
+
+        $display("\n---------------------------------------");
+        $display("       ALL FIFO TESTS PASSED           ");
+        $display("---------------------------------------");
 
         $finish;
 
     end
 
 endmodule
+
+//==================================================================
+// End of FIFO Testbench
+//==================================================================
