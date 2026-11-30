@@ -1,276 +1,213 @@
-`timescale 1ns/1ps
 
-//=============================================================================
+`timescale 1ns / 1ps
+
+//==================================================================
 // uart_tx_tb.v
-// UART Transmitter Testbench
-//-----------------------------------------------------------------------------
-// Description:
-//   This testbench verifies the functionality of the UART transmitter
-//   module operating in standard 8N1 UART format:
-//
-//       - 1 Start Bit
-//       - 8 Data Bits
-//       - No Parity
-//       - 1 Stop Bit
-//
-// Features:
-//   - Generates 50 MHz system clock
-//   - Generates baud-rate enable pulse for 9600 baud
-//   - Applies reset and transmission stimulus
-//   - Transmits multiple UART frames
-//   - Monitors internal DUT state and shift register
-//   - Displays live waveform/debug information
-//
-// Test Cases:
-// -----------------------------------------------------------------------------
-//   1. Transmission of 0xA5 (10100101)
-//   2. Transmission of 0x55 (01010101)
-//
-// UART Configuration:
-// -----------------------------------------------------------------------------
-//   System Clock : 50 MHz
-//   Baud Rate    : 9600 bps
-//   Data Format  : 8N1
-//
-//=============================================================================
+// Self-Checking UART Transmitter Testbench
+//==================================================================
 
 module uart_tx_tb;
 
-    //=========================================================================
-    // Signal Declarations
-    //=========================================================================
-    // Testbench-driven input signals and DUT outputs
-    //=========================================================================
+    //==============================================================
+    // Testbench Signals
+    //==============================================================
 
-    reg        clk;        // System clock (50 MHz)
-    reg        rst_n;      // Active-low asynchronous reset
-    reg        tx_enb;     // Baud-rate enable pulse
-    reg [7:0]  data_in;    // Parallel data input
-    reg        enb;        // Transmission start enable
+    reg clk;
+    reg rst_n;
 
-    wire       tx;         // UART serial transmit output
-    wire       busy;       // High when transmission is active
+    reg tx_enb;
+    reg [7:0] data_in;
+    reg enb;
 
-    //=========================================================================
+    wire tx;
+    wire busy;
+
+    integer i;
+
+    //==============================================================
     // DUT Instantiation
-    //=========================================================================
-    // Device Under Test (UART Transmitter)
-    //=========================================================================
+    //==============================================================
 
     uart_tx dut (
-
         .clk     (clk),
         .rst_n   (rst_n),
-
         .tx_enb  (tx_enb),
-
         .data_in (data_in),
         .enb     (enb),
-
         .tx      (tx),
         .busy    (busy)
-
     );
 
-    //=========================================================================
+    //==============================================================
     // Clock Generation
-    //=========================================================================
-    // Generates 50 MHz system clock.
-    //
-    // Clock Period:
-    //     20 ns
-    //
-    // Clock Frequency:
-    //     1 / 20ns = 50 MHz
-    //=========================================================================
+    // 50 MHz system clock
+    // Clock period = 20 ns
+    //==============================================================
 
     initial begin
-
         clk = 0;
-
         forever #10 clk = ~clk;
-
     end
 
-    //=========================================================================
-    // Baud-Rate Enable Pulse Generation
-    //=========================================================================
-    // Generates one-cycle tx_enb pulse for 9600 baud operation.
-    //
-    // Calculation:
-    // ------------------------------------------------------------------------
-    //   System Clock Frequency = 50 MHz
-    //   Baud Rate              = 9600
-    //
-    //   Clock Cycles per Bit:
-    //
-    //       50,000,000 / 9600 ≈ 5208.33
-    //
-    // A short pulse is generated approximately every 5208 ns.
-    //=========================================================================
+    //==============================================================
+    // Baud Enable Generation
+    // One-cycle enable pulse every 5208 clock cycles
+    //==============================================================
 
     initial begin
-
         tx_enb = 0;
 
         forever begin
-
-            //--------------------------------------------------------------
-            // Assert baud-rate tick
-            //--------------------------------------------------------------
-            #5208 tx_enb = 1;
-
-            //--------------------------------------------------------------
-            // Deassert after one short pulse
-            //--------------------------------------------------------------
-            #20 tx_enb = 0;
-
+            repeat (5208) @(negedge clk);
+            tx_enb = 1;
+            @(negedge clk);
+            tx_enb = 0;
         end
     end
 
-    //=========================================================================
-    // State Monitoring Logic
-    //=========================================================================
-    // Converts DUT internal FSM state encoding into readable text.
-    // Useful for waveform debugging and console monitoring.
-    //=========================================================================
+    //==============================================================
+    // Task: Generate one baud tick
+    //==============================================================
 
-    reg [63:0] state_name;
+    task baud_tick;
+        begin
+            @(negedge clk);
+            tx_enb = 1;
 
-    always @(*) begin
+            @(negedge clk);
+            tx_enb = 0;
+        end
+    endtask
 
-        case (dut.state)
+    //==============================================================
+    // Task: Check one UART frame
+    //==============================================================
 
-            2'b00: state_name = "IDLE";
-            2'b01: state_name = "START";
-            2'b10: state_name = "DATA";
-            2'b11: state_name = "STOP";
+    task check_uart_frame;
 
-            default: state_name = "UNKNOWN";
+        input [7:0] test_data;
 
-        endcase
-    end
+        begin
 
-    //=========================================================================
-    // Live Simulation Monitor
-    //=========================================================================
-    // Continuously prints key DUT signals whenever any monitored
-    // signal changes.
-    //
-    // Signals Displayed:
-    //   - Simulation time
-    //   - Busy flag
-    //   - TX output
-    //   - FSM state
-    //   - Internal shift register
-    //=========================================================================
+            $display("\nTransmitting Data = %h", test_data);
+
+            // Wait until transmitter is idle
+            wait (busy == 0);
+
+            // Request transmission
+            @(negedge clk);
+            data_in = test_data;
+            enb = 1;
+
+            @(negedge clk);
+            enb = 0;
+
+            // Wait until transmitter accepts the request
+            wait (busy == 1);
+
+            // Generate baud ticks and check start bit
+            baud_tick();
+
+            if (tx !== 1'b0)
+                $fatal(1, "FAIL: Incorrect START bit");
+
+            $display("PASS: START bit");
+
+            // Check eight data bits, LSB first
+            for (i = 0; i < 8; i = i + 1) begin
+
+                baud_tick();
+
+                if (tx !== test_data[i]) begin
+                    $display("Expected bit = %b, Actual bit = %b",
+                             test_data[i], tx);
+                    $fatal(1, "FAIL: DATA bit %0d", i);
+                end
+
+            end
+
+            $display("PASS: All 8 DATA bits");
+
+            // Check stop bit
+            baud_tick();
+
+            if (tx !== 1'b1)
+                $fatal(1, "FAIL: Incorrect STOP bit");
+
+            $display("PASS: STOP bit");
+
+            // Stop bit must last one complete bit period.
+            // DONE state clears busy on the next baud tick.
+            baud_tick();
+
+            if (busy !== 1'b0)
+                $fatal(1, "FAIL: BUSY did not deassert");
+
+            if (tx !== 1'b1)
+                $fatal(1, "FAIL: TX not idle after frame");
+
+            $display("PASS: BUSY deassertion");
+            $display("PASS: UART frame %h verified", test_data);
+
+        end
+
+    endtask
+
+    //==============================================================
+    // Main Test Sequence
+    //==============================================================
 
     initial begin
 
-        $display("Time(ns)     busy   tx    State      shift_reg");
-
-        $display("-------------------------------------------------------------------");
-
-        $monitor("%10t   %b      %b     %-8s    %8b",
-
-                 $time,
-                 busy,
-                 tx,
-                 state_name,
-                 dut.shift_reg);
-
-    end
-
-    //=========================================================================
-    // Main Test Stimulus
-    //=========================================================================
-    // Applies reset and performs UART transmission tests.
-    //=========================================================================
-
-    initial begin
-
-        //--------------------------------------------------------------
-        // Initialize Inputs
-        //--------------------------------------------------------------
+        // Initialize inputs
         rst_n   = 0;
         enb     = 0;
         data_in = 8'h00;
 
-        //--------------------------------------------------------------
-        // Apply Reset
-        //--------------------------------------------------------------
-        repeat(20) @(posedge clk);
+        $display("---------------------------------------");
+        $display("   UART TRANSMITTER VERIFICATION       ");
+        $display("---------------------------------------");
+
+        // TEST 1: Reset
+        repeat (3) @(negedge clk);
+        #1;
+
+        if (tx !== 1'b1 || busy !== 1'b0)
+            $fatal(1, "FAIL: Reset operation");
+
+        $display("\nTEST 1: PASS - Reset operation");
 
         rst_n = 1;
 
-        //--------------------------------------------------------------
-        // Wait for system stabilization
-        //--------------------------------------------------------------
-        repeat(20) @(posedge clk);
+        // TEST 2: Transmit A5
+        check_uart_frame(8'hA5);
 
-        //=================================================================
-        // Test Case 1 : Transmit 0xA5
-        //=================================================================
-        // Binary Pattern:
-        //     10100101
-        //=================================================================
+        // TEST 3: Transmit 55
+        check_uart_frame(8'h55);
 
-        $display("\n--- Sending 0xA5 ---");
+        // TEST 4: Transmit 00
+        check_uart_frame(8'h00);
 
-        data_in = 8'hA5;
-
-        //--------------------------------------------------------------
-        // Start transmission
-        //--------------------------------------------------------------
-        enb = 1;
-
-        repeat(2) @(posedge clk);
-
-        enb = 0;
-
-        //--------------------------------------------------------------
-        // Wait for transmission completion
-        //--------------------------------------------------------------
-        wait(busy == 0);
-
-        //--------------------------------------------------------------
-        // Small idle gap between packets
-        //--------------------------------------------------------------
-        repeat(10) @(posedge clk);
-
-        //=================================================================
-        // Test Case 2 : Transmit 0x55
-        //=================================================================
-        // Binary Pattern:
-        //     01010101
-        //=================================================================
-
-        $display("\n--- Sending 0x55 ---");
-
-        data_in = 8'h55;
-
-        //--------------------------------------------------------------
-        // Start transmission
-        //--------------------------------------------------------------
-        enb = 1;
-
-        repeat(2) @(posedge clk);
-
-        enb = 0;
-
-        //--------------------------------------------------------------
-        // Allow full transmission to complete
-        //--------------------------------------------------------------
-        #100000;
-
-        //=================================================================
-        // End Simulation
-        //=================================================================
-
-        $display("Test Completed");
+        // Final result
+        $display("\n---------------------------------------");
+        $display(" ALL UART TX TESTS PASSED ");
+        $display("---------------------------------------");
 
         $finish;
 
     end
 
+    //==============================================================
+    // Simulation Timeout Protection
+    //==============================================================
+
+    initial begin
+        #5000000;
+        $fatal(1, "ERROR: Simulation timeout");
+    end
+
 endmodule
+
+//==================================================================
+// End of UART TX Testbench
+//==================================================================
